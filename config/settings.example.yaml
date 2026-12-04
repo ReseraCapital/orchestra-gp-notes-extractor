@@ -1,0 +1,136 @@
+# GP Notes extractor: deployment settings
+#
+# Copy to config/settings.yaml and fill in. Secrets go in .env and are referenced
+# here as ${VAR} (or ${VAR:-default}). Full reference: docs/configuration.md
+
+client:
+  # Written to SOURCE_TABLE on every output row when your holdings query does not
+  # return a SOURCE_TABLE column.
+  name: Carnegie
+
+paths:
+  data_dir: data        # PDF cache + parsed markdown (relative to the repo root, or absolute)
+  output_dir: output    # results, matching caches, run logs
+
+# ── Where PDFs come from ──────────────────────────────────────────────────────
+source:
+  type: factset         # factset | local
+
+  local:
+    directory: ./sample_pdfs
+
+  factset:
+    base_url: https://api.factset.com
+    timeout_seconds: 60
+    # proxy: http://proxy.mycorp.local:8080
+
+    auth:
+      method: api_key                       # api_key | oauth
+      username: ${FACTSET_USERNAME}         # api_key: your USERNAME-SERIAL
+      api_key: ${FACTSET_API_KEY}           # api_key: key from developer.factset.com
+      oauth_config_file: ${FACTSET_OAUTH_CONFIG:-}   # oauth: JSON from the Developer Portal
+
+    # The search endpoint that lists documents. Endpoint paths and field names
+    # depend on the FactSet product your firm is entitled to: confirm them with
+    # FactSet and docs/factset.md. The values below are PLACEHOLDERS.
+    search:
+      method: GET                           # GET | POST
+      path: /REPLACE-ME/v1/documents        # e.g. a Documents Distributor search endpoint
+      params:                               # {since} / {until} are filled from --since / --until
+        startDate: "{since}"
+        endDate: "{until}"
+      # body: {...}                         # for POST searches; same placeholders
+      results_path: data                    # dotted path to the list of documents in the JSON
+      default_since: "2026-01-01"           # used when --since is not given
+      pagination:
+        type: offset                        # offset | next_link | none
+        offset_param: _paginationOffset
+        limit_param: _paginationLimit
+        page_size: 100
+        # in_body: true                     # offset/limit go in the POST body
+        # next_path: meta.pagination.next   # for type: next_link
+
+    # Dotted paths inside ONE search result item.
+    fields:
+      id: documentId                        # required
+      title: headline
+      filename: fileName                    # falls back to title, then id
+      date: documentDate                    # report / publication date
+      fund_name: entityName                 # optional: improves fund scoping
+      manager: ""                           # optional
+      download_url: ""                      # set this OR download.path
+
+    download:
+      method: GET
+      path: /REPLACE-ME/v1/documents/{id}/download   # {id} = fields.id (any raw field name also works)
+
+    # Optional client-side filters applied to search results.
+    filters:
+      title_contains_any: []                # e.g. ["quarterly report", "investor letter"]
+      title_excludes_any: []                # e.g. ["capital call", "k-1"]
+      field_equals: {}                      # e.g. {documentType: "INVESTOR_REPORT"}
+
+# ── Where reference holdings come from ────────────────────────────────────────
+# The pipeline needs: ASSET_GUID, ASSET, HOLDING_GUID, HOLDING, VALUATION_DATE
+# (optional: SOURCE_TABLE, ENTITY_GUID). See docs/holdings_database.md.
+holdings:
+  type: sql             # sql | csv
+
+  sql:
+    url: ${HOLDINGS_DB_URL}
+    query: |
+      SELECT
+          fund_id        AS ASSET_GUID,
+          fund_name      AS ASSET,
+          position_id    AS HOLDING_GUID,
+          company_name   AS HOLDING,
+          as_of_date     AS VALUATION_DATE
+      FROM portfolio.fund_holdings
+    # connect_args: {}  # driver-specific options, passed to SQLAlchemy create_engine
+
+  csv:
+    path: data/holdings.csv
+
+  # Rename columns instead of aliasing them in SQL (your name -> expected name).
+  columns: {}
+  #   FUND_ID: ASSET_GUID
+
+# ── Where files are stored ────────────────────────────────────────────────────
+# local: data/ and output/ on this machine only.
+# azure / s3: this machine keeps a working copy and every PDF, parsed markdown,
+# result, run log and matching cache is mirrored to the cloud under `prefix`.
+# Missing local files are pulled back down on demand. See docs/storage.md.
+storage:
+  type: local           # local | azure | s3
+  prefix: gp-notes      # folder inside the container / bucket
+  azure:
+    container: gp-notes
+    account_url: ""     # https://<account>.blob.core.windows.net (az login / managed identity)
+                        # or set AZURE_STORAGE_CONNECTION_STRING in .env instead
+  s3:
+    bucket: ""
+    region: ""          # e.g. us-east-1
+    endpoint_url: ""    # only for S3-compatible stores (MinIO, Cloudflare R2)
+                        # credentials: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY in .env, or the AWS chain
+
+# ── Pipeline defaults (each can be overridden per run on the CLI / web app) ───
+pipeline:
+  mode: both                    # commentary | tables | both
+  parser: llamaparse            # llamaparse | docling
+  llamaparse_tier: agentic      # agentic | cost_effective
+  extraction_model: null        # null = gp_notes/config.py default
+  matching_model: null
+  # Filename acronym -> start of the fund name in your holdings data, for
+  # acronyms that cannot be derived from the fund names (e.g. renamed funds).
+  asset_prefix_aliases: {}
+  #   ACDLF: "Ares Senior Direct Lending Fund"
+
+# ── Results ───────────────────────────────────────────────────────────────────
+output:
+  write_xlsx: true
+  database:
+    enabled: false
+    url: ${RESULTS_DB_URL:-}
+    table: GP_NOTES_RESULTS
+    schema: null
+    if_exists: upsert           # upsert: re-writing a PDF replaces its rows | replace | append

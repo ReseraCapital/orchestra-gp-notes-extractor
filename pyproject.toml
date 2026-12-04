@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gp-notes-extractor"
+version = "1.0.0"
+description = "Extract GP commentary, sentiment, table data and fundamentals from GP letters and investor reports."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=0.40",
+    "pandas>=2.1",
+    "openpyxl>=3.1",
+    "rapidfuzz>=3.6",
+    "python-dotenv>=1.0",
+    "pyyaml>=6.0",
+    "requests>=2.31",
+    "sqlalchemy>=2.0",
+    "llama-cloud>=2.0",
+    "pikepdf>=8.0",
+]
+
+[project.optional-dependencies]
+# Local PDF parsing (alternative to the hosted LlamaParse parser). Large install.
+docling = ["docling>=2.0"]
+# Cloud file storage.
+azure = ["azure-storage-blob>=12.19", "azure-identity>=1.15"]
+s3 = ["boto3>=1.34"]
+# FactSet OAuth 2.0 (only needed when source.factset.auth.method = oauth).
+factset-oauth = ["fds.sdk.utils>=2.0"]
+# Web app backend.
+app = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+    "sse-starlette>=2.1",
+]
+dev = ["pytest>=8.0", "httpx>=0.27", "moto[s3]>=5"]
+
+[project.scripts]
+gp-notes = "gp_notes.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gp_notes*", "app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
